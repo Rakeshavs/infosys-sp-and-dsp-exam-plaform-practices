@@ -32,7 +32,6 @@ services:
   - type: web
     name: infosys-wingspan-app
     runtime: static
-    region: singapore
     plan: free
     rootDir: .
     buildCommand: npm install && npm run build
