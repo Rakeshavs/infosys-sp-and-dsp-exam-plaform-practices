@@ -28,10 +28,9 @@ services:
         value: https://infosys-wingspan-api.onrender.com
     healthCheckPath: /api/health
 
+staticSites:
   # ── Frontend (Vite static build) ────────────────────────────────────────────
-  - type: static_site
-    name: infosys-wingspan-app
-    rootDir: .
+  - name: infosys-wingspan-app
     buildCommand: npm install && npm run build
     staticPublishPath: ./dist
     headers:
