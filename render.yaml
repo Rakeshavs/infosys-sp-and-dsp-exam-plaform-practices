@@ -17,20 +17,22 @@ services:
       - key: PORT
         value: 10000
       - key: GEMINI_API_KEY
-        sync: false          # Set this manually in Render dashboard
+        sync: false
       - key: OPENROUTER_API_KEY
-        sync: false          # Set this manually in Render dashboard
+        sync: false
       - key: SUPABASE_URL
-        sync: false          # Set this manually in Render dashboard
+        sync: false
       - key: SUPABASE_SERVICE_KEY
-        sync: false          # Set this manually in Render dashboard
+        sync: false
       - key: SITE_URL
         value: https://infosys-wingspan-api.onrender.com
     healthCheckPath: /api/health
 
-staticSites:
   # ── Frontend (Vite static build) ────────────────────────────────────────────
-  - name: infosys-wingspan-app
+  - type: web
+    name: infosys-wingspan-app
+    runtime: static
+    rootDir: .
     buildCommand: npm install && npm run build
     staticPublishPath: ./dist
     headers:
