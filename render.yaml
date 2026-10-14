@@ -1,0 +1,50 @@
+# render.yaml — Render deployment configuration
+# Docs: https://render.com/docs/blueprint-spec
+
+services:
+  # ── Backend API (Express + Node) ────────────────────────────────────────────
+  - type: web
+    name: infosys-wingspan-api
+    runtime: node
+    region: singapore
+    plan: free
+    rootDir: .
+    buildCommand: npm install && npm run build
+    startCommand: node --experimental-vm-modules dist/server/index.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 10000
+      - key: GEMINI_API_KEY
+        sync: false          # Set this manually in Render dashboard
+      - key: OPENROUTER_API_KEY
+        sync: false          # Set this manually in Render dashboard
+      - key: SUPABASE_URL
+        sync: false          # Set this manually in Render dashboard
+      - key: SUPABASE_SERVICE_KEY
+        sync: false          # Set this manually in Render dashboard
+      - key: SITE_URL
+        value: https://infosys-wingspan-api.onrender.com
+    healthCheckPath: /api/health
+
+  # ── Frontend (Vite static build) ────────────────────────────────────────────
+  - type: web
+    name: infosys-wingspan-app
+    runtime: static
+    region: singapore
+    plan: free
+    rootDir: .
+    buildCommand: npm install && npm run build
+    staticPublishPath: ./dist
+    headers:
+      - path: /*
+        name: Cache-Control
+        value: no-cache
+    routes:
+      - type: rewrite
+        source: /api/*
+        destination: https://infosys-wingspan-api.onrender.com/api/*
+      - type: rewrite
+        source: /*
+        destination: /index.html

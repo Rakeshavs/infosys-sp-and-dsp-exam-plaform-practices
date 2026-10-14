@@ -1,0 +1,35 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# ─── SECRETS — NEVER COMMIT THESE ─────────────────────────────────────────────
+.env
+.env.local
+.env.*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Local data files (contain runtime data, not for git)
+server/data/sessions.json
+server/data/submissions.json
+# Note: questions.json IS intentionally excluded too since Supabase is source of truth
+server/data/questions.json
