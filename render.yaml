@@ -29,10 +29,8 @@ services:
     healthCheckPath: /api/health
 
   # ── Frontend (Vite static build) ────────────────────────────────────────────
-  - type: web
+  - type: static_site
     name: infosys-wingspan-app
-    runtime: static
-    plan: free
     rootDir: .
     buildCommand: npm install && npm run build
     staticPublishPath: ./dist
