@@ -39,6 +39,21 @@ CREATE POLICY "Allow service role full access" ON public.questions
   FOR ALL
   USING (true)
   WITH CHECK (true);
+
+-- Create exam_sessions table
+CREATE TABLE IF NOT EXISTS public.exam_sessions (
+  session_id TEXT PRIMARY KEY,
+  data JSONB NOT NULL,
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Create submissions table
+CREATE TABLE IF NOT EXISTS public.submissions (
+  id TEXT PRIMARY KEY,
+  question_id TEXT NOT NULL,
+  data JSONB NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
 ```
 
 4. Go to **Project Settings** -> **API** to copy:

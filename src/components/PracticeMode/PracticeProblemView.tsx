@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Question, ExecutionVerdict } from '../../types';
+import { Question, ExecutionVerdict, ProgrammingLanguage } from '../../types';
 import { QuestionPanel, ApproachCard } from '../TestMode/QuestionPanel';
 import { CodeEditorArea } from '../TestMode/CodeEditorArea';
 import { toggleSolvedPracticeId, getSolvedPracticeIds } from '../../services/storage';
@@ -14,6 +14,8 @@ export const PracticeProblemView: React.FC<PracticeProblemViewProps> = ({ questi
   const [activeTab, setActiveTab] = useState<'problem' | 'hints' | 'editorial'>('problem');
   const [revealedHints, setRevealedHints] = useState<number[]>([]);
   const [isSolved, setIsSolved] = useState<boolean>(() => getSolvedPracticeIds().has(question.id));
+  const [externalCodeLoad, setExternalCodeLoad] = useState<{ code: string; language: ProgrammingLanguage; nonce: number } | null>(null);
+  const [savedVerdict, setSavedVerdict] = useState<ExecutionVerdict | undefined>(undefined);
 
   const handleToggleSolved = () => {
     const updated = toggleSolvedPracticeId(question.id);
@@ -21,6 +23,7 @@ export const PracticeProblemView: React.FC<PracticeProblemViewProps> = ({ questi
   };
 
   const handleSubmissionComplete = (verdict: ExecutionVerdict) => {
+    setSavedVerdict(verdict);
     if (verdict.status === 'ACCEPTED') {
       if (!isSolved) {
         toggleSolvedPracticeId(question.id);
@@ -199,6 +202,7 @@ export const PracticeProblemView: React.FC<PracticeProblemViewProps> = ({ questi
                       index={idx}
                       total={question.solutionApproaches!.length}
                       defaultOpen={idx === 0 || idx === question.solutionApproaches!.length - 1}
+                      onLoadToEditor={(code, language) => setExternalCodeLoad({ code, language, nonce: Date.now() })}
                     />
                   ))
                 ) : (
@@ -215,6 +219,8 @@ export const PracticeProblemView: React.FC<PracticeProblemViewProps> = ({ questi
         <CodeEditorArea
           question={question}
           onSubmissionComplete={handleSubmissionComplete}
+          savedVerdict={savedVerdict}
+          externalCodeLoad={externalCodeLoad}
         />
       </div>
     </div>

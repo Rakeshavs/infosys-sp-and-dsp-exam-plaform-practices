@@ -48,14 +48,66 @@ function writeJson<T>(filePath: string, data: T): void {
 
 // ─── QUESTIONS ───────────────────────────────────────────────────────────────
 
+function rowToQuestion(row: any): Question | null {
+  if (!row) return null;
+  if (row.data && typeof row.data === 'object' && row.data.title) {
+    return row.data as Question;
+  }
+  if (!row.title) return null;
+  return {
+    id: row.id,
+    title: row.title,
+    role: (row.category as any) || 'DSP',
+    difficulty: (row.difficulty as any) || 'Medium',
+    score: row.score || (row.difficulty === 'Very Hard' ? 100 : row.difficulty === 'Hard' ? 100 : 75),
+    timeLimitSec: row.time_limit_sec || 2.0,
+    memoryLimitMb: row.memory_limit_mb || 256,
+    tags: Array.isArray(row.tags) ? row.tags : [],
+    description: row.description || '',
+    inputFormat: row.input_format || '',
+    outputFormat: row.output_format || '',
+    constraints: Array.isArray(row.constraints) ? row.constraints : [],
+    sampleCases: Array.isArray(row.sample_test_cases) ? row.sample_test_cases : (Array.isArray(row.examples) ? row.examples : []),
+    hiddenCases: Array.isArray(row.hidden_test_cases) ? row.hidden_test_cases : [],
+    boilerplates: row.starter_code || { cpp: '', java: '', python: '', javascript: '' },
+    solutionApproaches: Array.isArray(row.optimal_solutions) ? row.optimal_solutions : [],
+    hints: Array.isArray(row.hints) ? row.hints : [],
+    editorial: row.editorial || '',
+    timeComplexity: row.time_complexity || 'O(N)',
+    spaceComplexity: row.space_complexity || 'O(1)'
+  };
+}
+
+function questionToColumnRow(q: Question) {
+  return {
+    id: q.id,
+    title: q.title,
+    category: q.role,
+    difficulty: q.difficulty,
+    tags: q.tags || [],
+    description: q.description || '',
+    constraints: q.constraints || [],
+    examples: q.sampleCases || [],
+    sample_test_cases: q.sampleCases || [],
+    hidden_test_cases: q.hiddenCases || [],
+    starter_code: q.boilerplates || {},
+    optimal_solutions: q.solutionApproaches || [],
+    hints: q.hints || [],
+    editorial: q.editorial || '',
+    updated_at: new Date().toISOString()
+  };
+}
+
 export async function getStoredQuestionsAsync(): Promise<Question[]> {
   const sb = getSupabaseClient();
   if (sb) {
     const { data, error } = await sb
       .from('questions')
-      .select('data')
+      .select('*')
       .order('created_at', { ascending: true });
-    if (!error && data) return data.map((row: any) => row.data as Question);
+    if (!error && data) {
+      return data.map(rowToQuestion).filter((q): q is Question => Boolean(q));
+    }
     console.error('Supabase getQuestions error:', error?.message);
   }
   return readJson<Question[]>(QUESTIONS_FILE, []);
@@ -66,13 +118,35 @@ export function getStoredQuestions(): Question[] {
   return readJson<Question[]>(QUESTIONS_FILE, []);
 }
 
-export async function saveStoredQuestionsAsync(questions: Question[]): Promise<void> {
+export async function getQuestionByIdAsync(id: string): Promise<Question | undefined> {
   const sb = getSupabaseClient();
   if (sb) {
-    // Upsert all questions in bulk
+    const { data, error } = await sb
+      .from('questions')
+      .select('*')
+      .eq('id', id)
+      .maybeSingle();
+    if (!error && data) {
+      const q = rowToQuestion(data);
+      if (q) return q;
+    }
+  }
+  return getStoredQuestions().find(q => q.id === id);
+}
+
+export async function saveStoredQuestionsAsync(questions: Question[]): Promise<void> {
+  const sb = getSupabaseClient();
+  if (sb && questions.length > 0) {
     const rows = questions.map(q => ({ id: q.id, data: q }));
     const { error } = await sb.from('questions').upsert(rows, { onConflict: 'id' });
-    if (error) console.error('Supabase saveQuestions error:', error.message);
+    if (error) {
+      // Fallback to column-based schema (README-DEPLOY.md)
+      const colRows = questions.map(questionToColumnRow);
+      const { error: colErr } = await sb.from('questions').upsert(colRows, { onConflict: 'id' });
+      if (colErr) {
+        console.error('Supabase saveQuestions error:', error.message, '| Column fallback error:', colErr.message);
+      }
+    }
   }
   // Always also write to local file as backup
   writeJson(QUESTIONS_FILE, questions);
@@ -87,19 +161,29 @@ export function getQuestionById(id: string): Question | undefined {
 }
 
 export async function upsertQuestionAsync(question: Question): Promise<Question> {
-  const sb = getSupabaseClient();
-  if (sb) {
-    const { error } = await sb
-      .from('questions')
-      .upsert({ id: question.id, data: question }, { onConflict: 'id' });
-    if (error) console.error('Supabase upsert error:', error.message);
-  }
-  // Also update local file
+  // Always update local file first as backup
   const all = getStoredQuestions();
   const idx = all.findIndex(q => q.id === question.id);
   if (idx >= 0) all[idx] = question;
   else all.push(question);
   writeJson(QUESTIONS_FILE, all);
+
+  const sb = getSupabaseClient();
+  if (sb) {
+    const { error } = await sb
+      .from('questions')
+      .upsert({ id: question.id, data: question }, { onConflict: 'id' });
+    if (error) {
+      // Fallback to column-based schema (README-DEPLOY.md)
+      const { error: colErr } = await sb
+        .from('questions')
+        .upsert(questionToColumnRow(question), { onConflict: 'id' });
+      if (colErr) {
+        console.error('Supabase upsert error:', error.message, '| Column fallback error:', colErr.message);
+        throw new Error(`Database save failed: ${colErr.message}`);
+      }
+    }
+  }
   return question;
 }
 
@@ -113,10 +197,15 @@ export function upsertQuestion(question: Question): Question {
 }
 
 export async function removeQuestionAsync(id: string): Promise<boolean> {
+  let deletedFromSb = false;
   const sb = getSupabaseClient();
   if (sb) {
-    const { error } = await sb.from('questions').delete().eq('id', id);
-    if (error) console.error('Supabase delete error:', error.message);
+    const { data, error } = await sb.from('questions').delete().eq('id', id).select('id');
+    if (error) {
+      console.error('Supabase delete error:', error.message);
+    } else if (data && data.length > 0) {
+      deletedFromSb = true;
+    }
   }
   const all = getStoredQuestions();
   const filtered = all.filter(q => q.id !== id);
@@ -124,7 +213,7 @@ export async function removeQuestionAsync(id: string): Promise<boolean> {
     writeJson(QUESTIONS_FILE, filtered);
     return true;
   }
-  return false;
+  return deletedFromSb;
 }
 
 export function removeQuestion(id: string): boolean {

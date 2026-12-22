@@ -2,11 +2,13 @@ import React, { useState, useEffect } from 'react';
 import { Question, AppView, ExamSessionState, ExecutionVerdict, QuestionStatus } from './types';
 import {
   getQuestions,
+  saveQuestions,
   getActiveTestQuestions,
   getExamSession,
   saveExamSession,
   clearExamSession
 } from './services/storage';
+import { fetchQuestionsFromBackend } from './services/apiClient';
 import { Navbar } from './components/Navbar';
 import { ExamHeader } from './components/TestMode/ExamHeader';
 import { QuestionPanel } from './components/TestMode/QuestionPanel';
@@ -42,6 +44,24 @@ export const App: React.FC = () => {
   });
 
   const [showSummaryModal, setShowSummaryModal] = useState<boolean>(false);
+
+  // Sync questions from backend / Supabase on mount
+  useEffect(() => {
+    let cancelled = false;
+    fetchQuestionsFromBackend().then(remote => {
+      if (cancelled || !remote || remote.length === 0) return;
+      setQuestions(prev => {
+        const map = new Map<string, Question>();
+        prev.forEach(q => map.set(q.id, q));
+        remote.forEach(rq => map.set(rq.id, rq));
+        const merged = Array.from(map.values());
+        saveQuestions(merged);
+        return merged;
+      });
+      setActiveTestQuestions(getActiveTestQuestions());
+    });
+    return () => { cancelled = true; };
+  }, []);
 
   // Timer countdown
   useEffect(() => {

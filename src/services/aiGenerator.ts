@@ -1386,42 +1386,51 @@ main();`
       }
     ];
   } else {
-    // Default multi-approach templates for other questions
+    // Local fallback when Live AI is unavailable: generate full runnable I/O-wired templates
+    // matching the detected input format (not bare one-liner stubs).
+    const pyIo = probType === 'three_integers'
+      ? `import sys\n\ndef solve(n: int, x: int, k: int) -> int:\n    # Brute Force: explore full state space\n    ans = 0\n    return ans\n\ndef main():\n    tokens = sys.stdin.read().split()\n    if len(tokens) >= 3:\n        print(solve(int(tokens[0]), int(tokens[1]), int(tokens[2])))\n\nif __name__ == '__main__':\n    main()`
+      : `import sys\n\ndef solve(n: int, arr: list) -> int:\n    # Brute Force: check all pairs / subarrays\n    ans = 0\n    for i in range(n):\n        for j in range(i, n):\n            pass\n    return ans\n\ndef main():\n    tokens = sys.stdin.read().split()\n    if not tokens:\n        return\n    n = int(tokens[0])\n    arr = [int(x) for x in tokens[1:1 + n]]\n    print(solve(n, arr))\n\nif __name__ == '__main__':\n    main()`;
+
+    const jsIo = probType === 'three_integers'
+      ? `const fs = require('fs');\n\nfunction solve(n, x, k) {\n    let ans = 0;\n    return ans;\n}\n\nfunction main() {\n    const t = fs.readFileSync(0, 'utf-8').trim().split(/\\s+/);\n    if (t.length >= 3 && t[0] !== '') console.log(solve(+t[0], +t[1], +t[2]));\n}\nmain();`
+      : `const fs = require('fs');\n\nfunction solve(n, arr) {\n    let ans = 0;\n    return ans;\n}\n\nfunction main() {\n    const t = fs.readFileSync(0, 'utf-8').trim().split(/\\s+/);\n    if (!t.length || t[0] === '') return;\n    const n = parseInt(t[0], 10);\n    const arr = t.slice(1, 1 + n).map(Number);\n    console.log(solve(n, arr));\n}\nmain();`;
+
     solutionApproaches = [
       {
         name: 'Brute Force',
         timeComplexity: 'O(N²)',
         spaceComplexity: 'O(1)',
-        explanation: 'Check all combinations iteratively. Time limit exceeded on large constraints.',
+        explanation: 'Local fallback template: enumerate all valid candidates/subarrays directly. Use "AI Generate Solutions" in Question Studio with a Gemini/OpenRouter key for a problem-specific implementation.',
         code: {
-          python: '# Brute Force implementation\ndef solve(n, arr):\n    return 0',
-          java: 'public static long solve(int n, long[] arr) { return 0; }',
-          cpp: 'long long solve(int n, vector<long long>& arr) { return 0; }',
-          javascript: 'function solve(n, arr) { return 0; }'
+          python: pyIo,
+          java: boilerplates.java,
+          cpp: boilerplates.cpp,
+          javascript: jsIo
         }
       },
       {
         name: 'Better',
         timeComplexity: 'O(N log N)',
         spaceComplexity: 'O(N)',
-        explanation: 'Sort-based or binary search optimization reducing inner iteration to log N.',
+        explanation: 'Local fallback template: sort or precompute prefix/hash structures to reduce inner work. Use "AI Generate Solutions" in Question Studio for a problem-specific implementation.',
         code: {
-          python: '# Better implementation\ndef solve(n, arr):\n    return 0',
-          java: 'public static long solve(int n, long[] arr) { return 0; }',
-          cpp: 'long long solve(int n, vector<long long>& arr) { return 0; }',
-          javascript: 'function solve(n, arr) { return 0; }'
+          python: pyIo.replace('# Brute Force: check all pairs / subarrays', '# Better: sorting / prefix / hash map optimization'),
+          java: boilerplates.java,
+          cpp: boilerplates.cpp,
+          javascript: jsIo
         }
       },
       {
         name: 'Optimal',
         timeComplexity: 'O(N)',
         spaceComplexity: 'O(1)',
-        explanation: 'Single-pass linear scan with constant auxiliary memory.',
+        explanation: 'Local fallback template: single-pass greedy/DP/two-pointer approach. Use "AI Generate Solutions" in Question Studio for a problem-specific implementation.',
         code: {
-          python: '# Optimal implementation\ndef solve(n, arr):\n    return 0',
-          java: 'public static long solve(int n, long[] arr) { return 0; }',
-          cpp: 'long long solve(int n, vector<long long>& arr) { return 0; }',
-          javascript: 'function solve(n, arr) { return 0; }'
+          python: pyIo.replace('# Brute Force: check all pairs / subarrays', '# Optimal: linear-time single-pass / DP / greedy'),
+          java: boilerplates.java,
+          cpp: boilerplates.cpp,
+          javascript: jsIo
         }
       }
     ];
@@ -1429,6 +1438,25 @@ main();`
 
   // Format description into clean, readable Markdown
   const cleanDescription = extractCleanProblemDescription(rawText) || fullText;
+
+  const defaultHints = probType === 'segment_product'
+    ? [
+        'Notice that the product of every contiguous window of length k being equal implies periodicity: a[i] = a[i+k].',
+        'The array elements must be at least 2, so the minimum product of k elements is 2^k. If x < 2^k, no solution can exist.',
+        'To make the array lexicographically minimal, greedily pick the smallest divisor d >= 2 such that the remaining product can still be factored into the remaining slots.',
+        'Recall that p = 10^9 + 9 = 2 (mod 10^9 + 7), allowing fast O(N) evaluation of the modular hash sum.'
+      ]
+    : [
+        `Identify the core pattern for "${title}" from the constraints (${constraints[0] || 'N <= 10^5'}).`,
+        'Start by writing a brute-force solution to verify small sample cases, then look for repeated subproblems or monotonic properties.',
+        'Check for 64-bit integer overflow and edge cases (minimum N, identical elements, or boundary values).'
+      ];
+
+  const defaultEditorial = probType === 'segment_product'
+    ? 'The problem can be solved in O(√X + K·√X + N) time by exploiting array periodicity a[i] = a[i+k], ' +
+      'applying greedy prime factor verification for each element of the period block, and computing the polynomial hash ' +
+      'using p ≡ 2 (mod 10^9 + 7).'
+    : `Analyze "${title}" by first validating the brute-force recurrence on the sample test cases, then optimizing based on the input constraints (${constraints.slice(0, 2).join(', ')}). Click "AI Generate Solutions" in Question Studio to synthesize a full problem-specific editorial.`;
 
   return {
     id: `custom-${Date.now().toString(36)}`,
@@ -1446,18 +1474,10 @@ main();`
     sampleCases,
     hiddenCases,
     boilerplates,
-    hints: [
-      'Notice that the product of every contiguous window of length k being equal implies periodicity: a[i] = a[i+k].',
-      'The array elements must be at least 2, so the minimum product of k elements is 2^k. If x < 2^k, no solution can exist.',
-      'To make the array lexicographically minimal, greedily pick the smallest divisor d >= 2 such that the remaining product can still be factored into the remaining slots.',
-      'Recall that p = 10^9 + 9 = 2 (mod 10^9 + 7), allowing fast O(N) evaluation of the modular hash sum.'
-    ],
-    editorial:
-      'The problem can be solved in O(√X + K·√X + N) time by exploiting array periodicity a[i] = a[i+k], ' +
-      'applying greedy prime factor verification for each element of the period block, and computing the polynomial hash ' +
-      'using p ≡ 2 (mod 10^9 + 7).',
+    hints: defaultHints,
+    editorial: defaultEditorial,
     timeComplexity: probType === 'segment_product' ? 'O(√X + K·√X + N)' : 'O(N log N)',
-    spaceComplexity: 'O(K)',
+    spaceComplexity: probType === 'segment_product' ? 'O(K)' : 'O(N)',
     solutionApproaches
   };
 }

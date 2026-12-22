@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Question, RoleTarget, Difficulty, TestCase } from '../../types';
+import { Question, RoleTarget, Difficulty, TestCase, ProgrammingLanguage, SolutionApproach } from '../../types';
 import {
   synthesizeQuestionFromText,
   extractCleanProblemDescription,
@@ -14,7 +14,13 @@ import {
   setActiveTestQuestionIds,
   findDuplicateQuestion
 } from '../../services/storage';
-import { saveQuestionToBackend, synthesizeQuestionWithBackendAI, generateSimilarQuestionsFromBackend } from '../../services/apiClient';
+import {
+  saveQuestionToBackend,
+  deleteQuestionFromBackend,
+  synthesizeQuestionWithBackendAI,
+  generateSimilarQuestionsFromBackend,
+  generateSolutionsWithBackendAI
+} from '../../services/apiClient';
 import {
   Sparkles,
   Upload,
@@ -54,7 +60,10 @@ export const QuestionStudio: React.FC<QuestionStudioProps> = ({
   const [generatedDraft, setGeneratedDraft] = useState<Question | null>(null);
   const [activeTestIds, setActiveTestIds] = useState<string[]>(() => getActiveTestQuestionIds());
   const [importStatus, setImportStatus] = useState<string | null>(null);
-  const [previewTab, setPreviewTab] = useState<'preview' | 'edit_content' | 'edit_testcases'>('preview');
+  const [previewTab, setPreviewTab] = useState<'preview' | 'edit_content' | 'edit_testcases' | 'edit_solutions'>('preview');
+  const [solutionApproachIdx, setSolutionApproachIdx] = useState<number>(0);
+  const [solutionLang, setSolutionLang] = useState<ProgrammingLanguage>('python');
+  const [isGeneratingSolutions, setIsGeneratingSolutions] = useState<boolean>(false);
   const [aiProviderBadge, setAiProviderBadge] = useState<string>('DeepSeek AI (OpenRouter)');
   const [generatingSimilarFor, setGeneratingSimilarFor] = useState<string | null>(null);
   const [customGeminiKey, setCustomGeminiKey] = useState<string>(() => localStorage.getItem('user_gemini_api_key') || '');
@@ -143,23 +152,110 @@ Sample Output:
       return;
     }
 
-    // Try saving to backend API (which also runs server-side duplicate check)
-    const backendRes = await saveQuestionToBackend(generatedDraft);
+    // Ensure legacy `solutions` mirrors the Optimal approach if present
+    const optimal = (generatedDraft.solutionApproaches || []).find(a => /optimal/i.test(a.name))
+      || (generatedDraft.solutionApproaches || [])[(generatedDraft.solutionApproaches || []).length - 1];
+    const payloadToSave: Question = {
+      ...generatedDraft,
+      solutions: optimal?.code
+        ? {
+            python: optimal.code.python || generatedDraft.solutions?.python || '',
+            java: optimal.code.java || generatedDraft.solutions?.java || '',
+            cpp: optimal.code.cpp || generatedDraft.solutions?.cpp || '',
+            javascript: optimal.code.javascript || generatedDraft.solutions?.javascript || ''
+          }
+        : generatedDraft.solutions
+    };
+
+    // Try saving to backend API (Supabase + server-side duplicate check)
+    const backendRes = await saveQuestionToBackend(payloadToSave);
     if (!backendRes.success && backendRes.isDuplicate) {
       alert(`⚠️ DUPLICATE REJECTED BY SERVER!\n\n${backendRes.error}`);
       return;
     }
 
-    const updated = addOrUpdateQuestion(generatedDraft);
+    const updated = addOrUpdateQuestion(payloadToSave);
+    setGeneratedDraft(payloadToSave);
     onQuestionsUpdated(updated);
-    alert(`✓ "${generatedDraft.title}" has been saved & published to your Question Bank and Practice Arena!`);
+    if (!backendRes.success) {
+      alert(`Saved locally, but database sync reported an error:\n${backendRes.error || 'Backend unreachable'}`);
+    } else {
+      alert(`✓ "${payloadToSave.title}" (including solutions & test cases) has been saved to Database and Question Bank!`);
+    }
   };
 
-  const handleDelete = (id: string) => {
-    if (window.confirm('Delete this question from your local bank?')) {
+  const handleDelete = async (id: string) => {
+    if (window.confirm('Delete this question from your bank and database?')) {
+      await deleteQuestionFromBackend(id);
       const updated = deleteQuestion(id);
       onQuestionsUpdated(updated);
     }
+  };
+
+  const handleEditExistingQuestion = (q: Question) => {
+    // Ensure 3 approach slots exist so user can edit Brute Force, Better, Optimal
+    const defaultApproaches: SolutionApproach[] = q.solutionApproaches && q.solutionApproaches.length > 0
+      ? q.solutionApproaches
+      : [
+          { name: 'Brute Force', timeComplexity: 'O(N²)', spaceComplexity: 'O(1)', explanation: '', code: {} },
+          { name: 'Better', timeComplexity: 'O(N log N)', spaceComplexity: 'O(N)', explanation: '', code: {} },
+          { name: 'Optimal', timeComplexity: q.timeComplexity || 'O(N)', spaceComplexity: q.spaceComplexity || 'O(1)', explanation: q.editorial || '', code: q.solutions || {} }
+        ];
+    setGeneratedDraft({ ...q, solutionApproaches: defaultApproaches });
+    setSolutionApproachIdx(0);
+    setPreviewTab('edit_solutions');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleGenerateSolutionsForDraft = async () => {
+    if (!generatedDraft || isGeneratingSolutions) return;
+    setIsGeneratingSolutions(true);
+    try {
+      const res = await generateSolutionsWithBackendAI(generatedDraft, customGeminiKey.trim() || undefined);
+      if (res.solutionApproaches && res.solutionApproaches.length > 0) {
+        const optimal = res.solutionApproaches.find(a => /optimal/i.test(a.name))
+          || res.solutionApproaches[res.solutionApproaches.length - 1];
+        setGeneratedDraft({
+          ...generatedDraft,
+          solutionApproaches: res.solutionApproaches,
+          hints: res.hints && res.hints.length > 0 ? res.hints : generatedDraft.hints,
+          editorial: res.editorial || generatedDraft.editorial,
+          timeComplexity: res.timeComplexity || generatedDraft.timeComplexity,
+          spaceComplexity: res.spaceComplexity || generatedDraft.spaceComplexity,
+          solutions: optimal?.code ? {
+            python: optimal.code.python || '',
+            java: optimal.code.java || '',
+            cpp: optimal.code.cpp || '',
+            javascript: optimal.code.javascript || ''
+          } : generatedDraft.solutions
+        });
+        setAiProviderBadge(res.provider || 'AI Solutions');
+      } else {
+        if (res.needsKey) setShowKeyInput(true);
+        alert(res.error || 'Could not generate solutions with AI. Please check your Gemini or OpenRouter API key.');
+      }
+    } finally {
+      setIsGeneratingSolutions(false);
+    }
+  };
+
+  const updateSolutionApproach = (idx: number, patch: Partial<SolutionApproach>) => {
+    if (!generatedDraft) return;
+    const approaches = [...(generatedDraft.solutionApproaches || [])];
+    if (!approaches[idx]) return;
+    approaches[idx] = { ...approaches[idx], ...patch };
+    setGeneratedDraft({ ...generatedDraft, solutionApproaches: approaches });
+  };
+
+  const updateSolutionCode = (idx: number, lang: ProgrammingLanguage, codeVal: string) => {
+    if (!generatedDraft) return;
+    const approaches = [...(generatedDraft.solutionApproaches || [])];
+    if (!approaches[idx]) return;
+    approaches[idx] = {
+      ...approaches[idx],
+      code: { ...(approaches[idx].code || {}), [lang]: codeVal }
+    };
+    setGeneratedDraft({ ...generatedDraft, solutionApproaches: approaches });
   };
 
   const handleToggleTestSlot = (id: string) => {
@@ -485,7 +581,7 @@ Sample Output:
             </h2>
 
             {generatedDraft && (
-              <div className="studio-tab-bar" style={{ maxWidth: 320 }}>
+              <div className="studio-tab-bar" style={{ maxWidth: 420 }}>
                 <button
                   className={`studio-tab-btn ${previewTab === 'preview' ? 'active' : ''}`}
                   onClick={() => setPreviewTab('preview')}
@@ -498,14 +594,21 @@ Sample Output:
                   onClick={() => setPreviewTab('edit_content')}
                 >
                   <Edit3 size={13} />
-                  <span>Edit Content</span>
+                  <span>Content</span>
                 </button>
                 <button
                   className={`studio-tab-btn ${previewTab === 'edit_testcases' ? 'active' : ''}`}
                   onClick={() => setPreviewTab('edit_testcases')}
                 >
                   <Layers size={13} />
-                  <span>Test Cases ({generatedDraft.sampleCases.length})</span>
+                  <span>Cases ({generatedDraft.sampleCases.length})</span>
+                </button>
+                <button
+                  className={`studio-tab-btn ${previewTab === 'edit_solutions' ? 'active' : ''}`}
+                  onClick={() => setPreviewTab('edit_solutions')}
+                >
+                  <FileCode size={13} />
+                  <span>Solutions ({(generatedDraft.solutionApproaches || []).length})</span>
                 </button>
               </div>
             )}
@@ -593,10 +696,30 @@ Sample Output:
                   {/* Multi-approach solutions */}
                   <div>
                     <div style={{ fontSize: 11, color: '#64748b', textTransform: 'uppercase', fontWeight: 600 }}>Solution Approaches:</div>
-                    <div style={{ fontSize: 12.5, color: '#059669', display: 'flex', gap: 12, marginTop: 2 }}>
-                      <span>✓ Brute Force</span>
-                      <span>✓ Better</span>
-                      <span>✓ Optimal</span>
+                    <div style={{ fontSize: 12.5, display: 'flex', gap: 12, marginTop: 4, flexWrap: 'wrap' }}>
+                      {(generatedDraft.solutionApproaches || []).length > 0 ? (
+                        (generatedDraft.solutionApproaches || []).map((app, i) => {
+                          const hasCode = Object.values(app.code || {}).some(c => c && !c.includes('TODO: Write your code here'));
+                          return (
+                            <span
+                              key={i}
+                              style={{
+                                color: hasCode ? '#059669' : '#d97706',
+                                fontWeight: 600,
+                                cursor: 'pointer'
+                              }}
+                              onClick={() => { setSolutionApproachIdx(i); setPreviewTab('edit_solutions'); }}
+                              title="Click to view/edit this solution"
+                            >
+                              {hasCode ? '✓' : '⚠'} {app.name} ({app.timeComplexity})
+                            </span>
+                          );
+                        })
+                      ) : (
+                        <span style={{ color: '#dc2626', fontWeight: 600 }}>
+                          ⚠ No solutions attached yet — open the Solutions tab to generate or paste them.
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -799,7 +922,118 @@ Sample Output:
                   ))}
 
                   <div style={{ padding: '10px 12px', background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0', fontSize: 12, color: '#64748b' }}>
-                    <strong>12 Hidden Anti-Cheat Test Cases:</strong> Automatically generated and attached for comprehensive evaluation (stress testing $N=10^5$, edge limits, 64-bit integer overflow).
+                    <strong>Hidden Anti-Cheat Test Cases ({generatedDraft.hiddenCases.length}):</strong> Attached for comprehensive evaluation.
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 4: EDIT SOLUTIONS (BRUTE FORCE, BETTER, OPTIMAL) */}
+              {previewTab === 'edit_solutions' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12, overflowY: 'auto', maxHeight: 420, paddingRight: 6 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>
+                      Multi-Approach Solutions &amp; Editorial
+                    </div>
+                    <button
+                      className="btn btn-primary btn-sm"
+                      onClick={handleGenerateSolutionsForDraft}
+                      disabled={isGeneratingSolutions}
+                      style={{ fontSize: 11.5, display: 'flex', alignItems: 'center', gap: 5 }}
+                    >
+                      {isGeneratingSolutions
+                        ? <><Loader2 size={12} style={{ animation: 'spin 1s linear infinite' }} /><span>Generating Solutions...</span></>
+                        : <><Sparkles size={12} /><span>AI Generate Brute Force / Better / Optimal</span></>}
+                    </button>
+                  </div>
+
+                  {/* Approach Selector Pills */}
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {(generatedDraft.solutionApproaches || []).map((app, idx) => (
+                      <button
+                        key={idx}
+                        className={`btn btn-sm ${solutionApproachIdx === idx ? 'btn-primary' : 'btn-outline'}`}
+                        onClick={() => setSolutionApproachIdx(idx)}
+                        style={{ fontSize: 12 }}
+                      >
+                        {app.name}
+                      </button>
+                    ))}
+                  </div>
+
+                  {(() => {
+                    const approaches = generatedDraft.solutionApproaches || [];
+                    const activeApp = approaches[solutionApproachIdx];
+                    if (!activeApp) return null;
+                    return (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, background: '#f8fafc', padding: 12, borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                          <div>
+                            <label className="studio-field-label">Time Complexity</label>
+                            <input
+                              type="text"
+                              className="studio-input"
+                              value={activeApp.timeComplexity}
+                              onChange={(e) => updateSolutionApproach(solutionApproachIdx, { timeComplexity: e.target.value })}
+                            />
+                          </div>
+                          <div>
+                            <label className="studio-field-label">Space Complexity</label>
+                            <input
+                              type="text"
+                              className="studio-input"
+                              value={activeApp.spaceComplexity}
+                              onChange={(e) => updateSolutionApproach(solutionApproachIdx, { spaceComplexity: e.target.value })}
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="studio-field-label">Approach Intuition / Explanation</label>
+                          <textarea
+                            className="studio-textarea-edit"
+                            rows={2}
+                            value={activeApp.explanation}
+                            onChange={(e) => updateSolutionApproach(solutionApproachIdx, { explanation: e.target.value })}
+                          />
+                        </div>
+
+                        <div>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                            <label className="studio-field-label" style={{ margin: 0 }}>Solution Code ({activeApp.name})</label>
+                            <div style={{ display: 'flex', gap: 4 }}>
+                              {(['python', 'java', 'cpp', 'javascript'] as ProgrammingLanguage[]).map(l => (
+                                <button
+                                  key={l}
+                                  className={`btn btn-sm ${solutionLang === l ? 'btn-primary' : 'btn-outline'}`}
+                                  onClick={() => setSolutionLang(l)}
+                                  style={{ fontSize: 11, padding: '2px 8px' }}
+                                >
+                                  {l === 'python' ? 'Python' : l === 'java' ? 'Java' : l === 'cpp' ? 'C++' : 'JS'}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                          <textarea
+                            className="studio-input"
+                            rows={8}
+                            value={activeApp.code?.[solutionLang] || ''}
+                            onChange={(e) => updateSolutionCode(solutionApproachIdx, solutionLang, e.target.value)}
+                            placeholder={`Paste complete ${solutionLang} solution for ${activeApp.name} approach...`}
+                            style={{ fontFamily: 'var(--font-mono)', fontSize: 12, whiteSpace: 'pre' }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  <div className="studio-field-group">
+                    <label className="studio-field-label">Overall Editorial</label>
+                    <textarea
+                      className="studio-textarea-edit"
+                      rows={3}
+                      value={generatedDraft.editorial || ''}
+                      onChange={(e) => updateDraftField('editorial', e.target.value)}
+                    />
                   </div>
                 </div>
               )}
@@ -934,6 +1168,16 @@ Sample Output:
                         : <><Shuffle size={12} /><span>Gen Similar</span></>}
                     </button>
                   )}
+
+                  <button
+                    className="btn btn-outline btn-sm"
+                    onClick={(e) => { e.stopPropagation(); handleEditExistingQuestion(q); }}
+                    title="Edit Question & Solutions"
+                    style={{ fontSize: 11, padding: '3px 8px', display: 'flex', alignItems: 'center', gap: 4 }}
+                  >
+                    <Edit3 size={12} />
+                    <span>Edit</span>
+                  </button>
 
                   <button
                     className="btn btn-outline btn-sm"

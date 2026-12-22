@@ -14,42 +14,51 @@ async function callGeminiAPI(systemPrompt: string, userPrompt: string, customApi
     throw new Error('GEMINI_API_KEY is not configured.');
   }
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`;
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      system_instruction: {
-        parts: [{ text: systemPrompt }]
-      },
-      contents: [
-        {
-          role: 'user',
-          parts: [{ text: userPrompt }]
+  const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+  let lastError = '';
+
+  for (const model of models) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        system_instruction: {
+          parts: [{ text: systemPrompt }]
+        },
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: userPrompt }]
+          }
+        ],
+        generationConfig: {
+          response_mime_type: 'application/json',
+          temperature: 0.2
         }
-      ],
-      generationConfig: {
-        response_mime_type: 'application/json',
-        temperature: 0.2
-      }
-    })
-  });
+      })
+    });
 
-  if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`Gemini API error ${response.status}: ${errText}`);
+    if (!response.ok) {
+      const errText = await response.text();
+      lastError = `Gemini API (${model}) error ${response.status}: ${errText}`;
+      if (response.status === 404) continue;
+      throw new Error(lastError);
+    }
+
+    const data = (await response.json()) as any;
+    const rawContent = data.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!rawContent) throw new Error('Empty response from Gemini API');
+
+    try {
+      return JSON.parse(rawContent);
+    } catch {
+      const cleaned = rawContent.replace(/^```[a-z]*\s*/i, '').replace(/```\s*$/, '').trim();
+      return JSON.parse(cleaned);
+    }
   }
 
-  const data = (await response.json()) as any;
-  const rawContent = data.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!rawContent) throw new Error('Empty response from Gemini API');
-
-  try {
-    return JSON.parse(rawContent);
-  } catch {
-    const cleaned = rawContent.replace(/^```[a-z]*\s*/i, '').replace(/```\s*$/, '').trim();
-    return JSON.parse(cleaned);
-  }
+  throw new Error(lastError || 'Gemini API failed on all candidate models.');
 }
 
 // ── Shared helper: call OpenRouter ────────────────────────────────────────────
@@ -105,7 +114,7 @@ async function callAIWithFallback(
   if (customGeminiKey || process.env.GEMINI_API_KEY || GEMINI_API_KEY) {
     try {
       const data = await callGeminiAPI(systemPrompt, userPrompt, customGeminiKey);
-      return { data, provider: 'Google Gemini 1.5 Flash' };
+      return { data, provider: 'Google Gemini 2.5 Flash' };
     } catch (err: any) {
       console.warn('Gemini call failed, attempting OpenRouter fallback...', err.message);
     }
@@ -192,9 +201,10 @@ Analyze the user's pasted question description and synthesize a complete, highly
 
 CRITICAL RULES:
 1. Provide exactly 3 sampleCases (extracted or synthesized) and at least 8 hiddenCases with verified matching inputs/outputs.
-2. The boilerplates must read the EXACT input parameters described in the Input Format.
-3. The solution approaches must contain fully working, syntactically correct code in all four languages.
-4. Output strictly valid JSON without any markdown code fence wrappers or conversational preamble.`;
+2. The boilerplates must read the EXACT input parameters described in the Input Format and call solve(...).
+3. Each of the 3 solutionApproaches (Brute Force, Better, Optimal) MUST contain COMPLETE, FULL, RUNNABLE programs (with imports, solve() function, AND main()/stdin-stdout I/O matching Input Format) in all 4 languages (python, java, cpp, javascript).
+4. NEVER output placeholder stubs like "return 0", "// TODO", or identical code across approaches — Brute Force, Better, and Optimal must implement genuinely distinct algorithmic strategies with real working logic.
+5. Output strictly valid JSON without any markdown code fence wrappers or conversational preamble.`;
 
 // ── POST /api/ai/synthesize — main question synthesis ─────────────────────────
 router.post('/synthesize', async (req, res) => {
@@ -221,6 +231,12 @@ router.post('/synthesize', async (req, res) => {
       if (!tc.id) tc.id = `ai-h-${Date.now()}-${i + 1}`;
       tc.isHidden = true;
     });
+    // Populate legacy solutions field from Optimal approach
+    const optimalApproach = (parsed.solutionApproaches || []).find((a: any) => /optimal/i.test(a.name))
+      || (parsed.solutionApproaches || [])[(parsed.solutionApproaches || []).length - 1];
+    if (optimalApproach?.code && !parsed.solutions) {
+      parsed.solutions = optimalApproach.code;
+    }
 
     console.log(`✅ Successfully synthesized question: "${parsed.title}" via ${provider}`);
     return res.json({ question: parsed, provider });
@@ -313,6 +329,101 @@ Generate 2 similar practice problems with the same algorithmic pattern but diffe
     const isKeyError = err.message.includes('401') || err.message.includes('403') || err.message.includes('429') || err.message.includes('key');
     return res.status(isKeyError ? 429 : 500).json({
       error: err.message || 'Internal server error',
+      needsKey: true
+    });
+  }
+});
+
+// ── POST /api/ai/generate-solutions — generates Brute Force / Better / Optimal solutions for a question ──
+router.post('/generate-solutions', async (req, res) => {
+  const { question, customGeminiKey, customOpenRouterKey } = req.body;
+  if (!question || !question.title || !question.description) {
+    return res.status(400).json({ error: 'question with title and description is required' });
+  }
+
+  try {
+    const solSystemPrompt = `You are an elite competitive programming engineer.
+Given a coding problem specification, generate complete, production-grade, runnable solutions in 3 distinct approaches (Brute Force, Better, Optimal), plus hints, editorial, and complexities.
+Return strictly valid JSON matching this schema:
+{
+  "solutionApproaches": [
+    {
+      "name": "Brute Force",
+      "timeComplexity": string,
+      "spaceComplexity": string,
+      "explanation": string (clear step-by-step intuition),
+      "code": {
+        "python": string (COMPLETE runnable program with solve() and sys.stdin reading),
+        "java": string (COMPLETE runnable public class Main with solve() and main()),
+        "cpp": string (COMPLETE runnable C++ program with solve() and main()),
+        "javascript": string (COMPLETE runnable Node.js program with solve() and fs.readFileSync)
+      }
+    },
+    {
+      "name": "Better",
+      "timeComplexity": string,
+      "spaceComplexity": string,
+      "explanation": string,
+      "code": { "python": string, "java": string, "cpp": string, "javascript": string }
+    },
+    {
+      "name": "Optimal",
+      "timeComplexity": string,
+      "spaceComplexity": string,
+      "explanation": string,
+      "code": { "python": string, "java": string, "cpp": string, "javascript": string }
+    }
+  ],
+  "hints": string[],
+  "editorial": string,
+  "timeComplexity": string,
+  "spaceComplexity": string
+}
+
+CRITICAL RULES:
+- Every approach MUST have complete, working, runnable code in all 4 languages (no TODOs, no return 0 stubs).
+- Brute Force, Better, and Optimal MUST be genuinely different algorithms with progressively better complexity.
+- All I/O parsing must match the problem's Input Format and Output Format.`;
+
+    const sampleStr = (question.sampleCases || [])
+      .slice(0, 2)
+      .map((tc: any, i: number) => `Case ${i + 1}:\nInput:\n${tc.input}\nOutput:\n${tc.expectedOutput}`)
+      .join('\n\n');
+
+    const userPrompt = `Title: ${question.title}
+Description: ${question.description}
+Input Format: ${question.inputFormat || 'Standard stdin'}
+Output Format: ${question.outputFormat || 'Standard stdout'}
+Constraints: ${(question.constraints || []).join(', ')}
+${sampleStr ? `\nSample Cases:\n${sampleStr}` : ''}
+
+Generate the 3 distinct solution approaches (Brute Force, Better, Optimal), hints, and editorial.`;
+
+    const { data: parsed, provider } = await callAIWithFallback(
+      solSystemPrompt,
+      userPrompt,
+      customGeminiKey,
+      customOpenRouterKey
+    );
+
+    if (!Array.isArray(parsed.solutionApproaches) || parsed.solutionApproaches.length === 0) {
+      return res.status(500).json({ error: 'AI did not return solutionApproaches' });
+    }
+
+    return res.json({
+      success: true,
+      solutionApproaches: parsed.solutionApproaches,
+      hints: parsed.hints,
+      editorial: parsed.editorial,
+      timeComplexity: parsed.timeComplexity,
+      spaceComplexity: parsed.spaceComplexity,
+      provider
+    });
+  } catch (err: any) {
+    console.error('Generate solutions error:', err.message);
+    const isKeyError = err.message.includes('401') || err.message.includes('403') || err.message.includes('429') || err.message.includes('key');
+    return res.status(isKeyError ? 429 : 500).json({
+      error: err.message || 'Failed to generate solutions',
       needsKey: true
     });
   }

@@ -10,12 +10,14 @@ interface CodeEditorAreaProps {
   question: Question;
   onSubmissionComplete: (verdict: ExecutionVerdict) => void;
   savedVerdict?: ExecutionVerdict;
+  externalCodeLoad?: { code: string; language: ProgrammingLanguage; nonce: number } | null;
 }
 
 export const CodeEditorArea: React.FC<CodeEditorAreaProps> = ({
   question,
   onSubmissionComplete,
-  savedVerdict
+  savedVerdict,
+  externalCodeLoad
 }) => {
   const [language, setLanguage] = useState<ProgrammingLanguage>('java');
   const [code, setCode] = useState<string>('');
@@ -38,11 +40,25 @@ export const CodeEditorArea: React.FC<CodeEditorAreaProps> = ({
   }, [question.id, language]);
 
   useEffect(() => {
+    setRunVerdict(null);
+    setSelectedCaseIndex(0);
+    setCustomActualOutput('');
     if (savedVerdict) {
       setVerdict(savedVerdict);
       setActiveConsoleTab('submission_evaluation');
+    } else {
+      setVerdict(null);
+      setActiveConsoleTab('testcase');
     }
   }, [savedVerdict, question.id]);
+
+  useEffect(() => {
+    if (externalCodeLoad && externalCodeLoad.code) {
+      setLanguage(externalCodeLoad.language);
+      setCode(externalCodeLoad.code);
+      saveDraftCode(question.id, externalCodeLoad.language, externalCodeLoad.code);
+    }
+  }, [externalCodeLoad?.nonce]);
 
   const handleCodeChange = (newCode: string | undefined) => {
     const val = newCode || '';
@@ -214,7 +230,7 @@ export const CodeEditorArea: React.FC<CodeEditorAreaProps> = ({
                 }}
                 style={{ color: '#0284c7' }}
               >
-                12 Hidden Test Cases ({verdict.passedTests}/12 Passed)
+                Hidden Test Cases ({verdict.passedTests}/{verdict.totalTests || question.hiddenCases.length} Passed)
               </button>
             )}
           </div>
@@ -426,7 +442,7 @@ export const CodeEditorArea: React.FC<CodeEditorAreaProps> = ({
                           {verdict.status}
                         </span>
                         <span style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>
-                          Passed {verdict.passedTests} of 12 Hidden Test Cases
+                          Passed {verdict.passedTests} of {verdict.totalTests || question.hiddenCases.length} Hidden Test Cases
                         </span>
                       </div>
 

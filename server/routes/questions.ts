@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import {
   getStoredQuestionsAsync,
-  getQuestionById,
+  getQuestionByIdAsync,
   upsertQuestionAsync,
   removeQuestionAsync,
   saveStoredQuestionsAsync
@@ -21,9 +21,9 @@ router.get('/', async (_req: Request, res: Response) => {
 });
 
 // GET question by ID
-router.get('/:id', (_req: Request, res: Response) => {
+router.get('/:id', async (req: Request, res: Response) => {
   try {
-    const q = getQuestionById(_req.params.id);
+    const q = await getQuestionByIdAsync(req.params.id);
     if (!q) return res.status(404).json({ success: false, error: 'Question not found' });
     res.json({ success: true, question: q });
   } catch (err: any) {

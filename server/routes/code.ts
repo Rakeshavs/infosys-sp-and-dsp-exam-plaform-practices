@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { executeCodeAgainstCases } from '../services/codeRunner.js';
-import { recordSubmission } from '../data/store.js';
+import { recordSubmissionAsync } from '../data/store.js';
 import { TestCase, ProgrammingLanguage } from '../types.js';
 
 const router = Router();
@@ -57,8 +57,8 @@ router.post('/submit', async (req: Request, res: Response) => {
       hiddenTestCases as TestCase[]
     );
 
-    // Save submission to database
-    recordSubmission({
+    // Save submission to database (Supabase + local backup)
+    await recordSubmissionAsync({
       id: `sub-${Date.now()}-${Math.random().toString(36).substring(7)}`,
       questionId: questionId || 'unknown',
       candidateId: candidateId || 'INF-CANDIDATE-849102',

@@ -81,9 +81,10 @@ interface ApproachCardProps {
   index: number;
   total: number;
   defaultOpen?: boolean;
+  onLoadToEditor?: (code: string, language: ProgrammingLanguage) => void;
 }
 
-export const ApproachCard: React.FC<ApproachCardProps> = ({ approach, index, total, defaultOpen = false }) => {
+export const ApproachCard: React.FC<ApproachCardProps> = ({ approach, index, total, defaultOpen = false, onLoadToEditor }) => {
   const [open, setOpen] = useState(defaultOpen);
   const [lang, setLang] = useState<ProgrammingLanguage>('python');
   const [copied, setCopied] = useState(false);
@@ -309,27 +310,50 @@ export const ApproachCard: React.FC<ApproachCardProps> = ({ approach, index, tot
                 ))}
               </div>
 
-              {/* Copy button */}
-              <button
-                onClick={handleCopy}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 5,
-                  padding: '4px 10px',
-                  borderRadius: 5,
-                  border: `1px solid ${meta.border}`,
-                  background: '#fff',
-                  color: copied ? '#10b981' : meta.color,
-                  fontSize: 11.5,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  transition: 'all 0.15s ease'
-                }}
-              >
-                {copied ? <Check size={12} /> : <Copy size={12} />}
-                {copied ? 'Copied!' : 'Copy Code'}
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                {onLoadToEditor && (
+                  <button
+                    onClick={() => onLoadToEditor(codeForLang, lang)}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      padding: '4px 10px',
+                      borderRadius: 5,
+                      border: `1px solid ${meta.border}`,
+                      background: meta.badge,
+                      color: '#fff',
+                      fontSize: 11.5,
+                      fontWeight: 600,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Load in Editor
+                  </button>
+                )}
+
+                {/* Copy button */}
+                <button
+                  onClick={handleCopy}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    padding: '4px 10px',
+                    borderRadius: 5,
+                    border: `1px solid ${meta.border}`,
+                    background: '#fff',
+                    color: copied ? '#10b981' : meta.color,
+                    fontSize: 11.5,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    transition: 'all 0.15s ease'
+                  }}
+                >
+                  {copied ? <Check size={12} /> : <Copy size={12} />}
+                  {copied ? 'Copied!' : 'Copy Code'}
+                </button>
+              </div>
             </div>
 
             {/* Full-height Monaco editor — auto-sized to code length */}

@@ -54,6 +54,20 @@ export async function saveQuestionToBackend(question: Question): Promise<{ succe
   }
 }
 
+/**
+ * Delete question from the backend database
+ */
+export async function deleteQuestionFromBackend(id: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${API_BASE}/questions/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 function normalizeBackendVerdict(v: any): ExecutionVerdict {
   if (!v) {
     return {
@@ -202,6 +216,39 @@ export async function generateSimilarQuestionsFromBackend(
   } catch (err: any) {
     console.warn('Generate similar questions failed:', err);
     return { similarQuestions: [], error: err.message };
+  }
+}
+
+/**
+ * Generate Brute Force, Better, and Optimal solutions for a question via Backend AI
+ */
+export async function generateSolutionsWithBackendAI(
+  question: Question,
+  customGeminiKey?: string
+): Promise<{
+  solutionApproaches?: Question['solutionApproaches'];
+  hints?: string[];
+  editorial?: string;
+  timeComplexity?: string;
+  spaceComplexity?: string;
+  provider?: string;
+  error?: string;
+  needsKey?: boolean;
+}> {
+  try {
+    const res = await fetch(`${API_BASE}/ai/generate-solutions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question, customGeminiKey }),
+      signal: AbortSignal.timeout(60000)
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      return { error: data.error, needsKey: data.needsKey };
+    }
+    return data;
+  } catch (err: any) {
+    return { error: err.message };
   }
 }
 
